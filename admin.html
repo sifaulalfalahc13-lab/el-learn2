@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin - EL LEARN</title>
+    <link rel="stylesheet" href="styles.css">
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <script src="storage.js"></script>
+    <script>
+        // Auto form save/restore
+        const FORM_KEYS = {
+            materi: ['levelId', 'stageId', 'stageTitle', 'stageContent'],
+            soal: ['questionText', 'optA', 'optB', 'optC', 'correctIdx']
+        };
+
+        function saveFormState(type) {
+            const data = {};
+            FORM_KEYS[type].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) data[id] = el.value;
+            });
+            Storage.set(`adminForm_${type}`, data);
+        }
+
+        function restoreFormState(type) {
+            const data = Storage.get(`adminForm_${type}`) || {};
+            FORM_KEYS[type].forEach(id => {
+                const el = document.getElementById(id);
+                if (el && data[id]) el.value = data[id];
+            });
+        }
+
+        // Auto-save on input
+        document.addEventListener('DOMContentLoaded', () => {
+            ['input', 'change'].forEach(event => {
+                document.querySelectorAll('#levelId, #stageId, #stageTitle, #stageContent').forEach(el => {
+                    el.addEventListener(event, () => saveFormState('materi'));
+                });
+                document.querySelectorAll('#questionText, #optA, #optB, #optC, #correctIdx').forEach(el => {
+                    el.addEventListener(event, () => saveFormState('soal'));
+                });
+            });
+        });
+    </script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
+
+
+</head>
+<body>
+    <header style="position: relative;">
+        <nav>
+            <div class="nav-brand">
+                <h1>EL LEARN Admin</h1>
+            </div>
+            <div class="nav-actions">
+                <button id="darkToggle">🌙</button>
+                <button id="logoutBtn">Logout</button>
+            </div>
+        </nav>
+    </header>
+
+    <main id="admin-section">
+        <div class="content-card">
+            <h1>Panel Admin</h1>
+            <div class="admin-grid">
+                <div class="admin-form">
+                    <h2>📚 Kelola Materi</h2>
+                    <div class="form-group">
+                        <label>Level ID (contoh: sd1)</label>
+                        <input type="text" id="levelId">
+                    </div>
+                    <div class="form-group">
+                        <label>Stage ID</label>
+                        <input type="text" id="stageId">
+                    </div>
+                    <div class="form-group">
+                        <label>Title</label>
+                        <input type="text" id="stageTitle">
+                    </div>
+                    <div class="form-group">
+                        <label>Content (Markdown/HTML)</label>
+                        <textarea id="stageContent" rows="6"></textarea>
+                    </div>
+                    <button class="btn-primary" onclick="admin.saveMaterial()">💾 Simpan Materi</button>
+                </div>
+
+                <div class="admin-form">
+                    <h2>➕ Tambah Soal</h2>
+                    <div class="form-group">
+                        <label>Pertanyaan</label>
+                        <input type="text" id="questionText">
+                    </div>
+                    <div class="form-group">
+                        <label>Option A</label>
+                        <input type="text" id="optA">
+                    </div>
+                    <div class="form-group">
+                        <label>Option B</label>
+                        <input type="text" id="optB">
+                    </div>
+                    <div class="form-group">
+                        <label>Option C</label>
+                        <input type="text" id="optC">
+                    </div>
+                    <div class="form-group">
+                        <label>Benar (0,1,2)</label>
+                        <select id="correctIdx">
+                            <option value="0">A</option>
+                            <option value="1">B</option>
+                            <option value="2">C</option>
+                        </select>
+                    </div>
+                    <button class="btn-primary" onclick="admin.addQuestion()">➕ Tambah Soal</button>
+                </div>
+
+                <div class="admin-form">
+                    <h2>📊 Data User</h2>
+                    <p>XP: <strong id="adminXP">0</strong></p>
+                    <p>Stage Selesai: <strong id="adminStages">0</strong></p>
+                    <button class="btn-secondary" onclick="admin.resetProgress()">🔄 Reset Progress</button>
+                    <button class="btn-secondary" onclick="admin.exportData()">📤 Export Data</button>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <footer>
+        <p>Admin Panel - EL LEARN | Dibuat oleh Sifaul Alfalah</p>
+    </footer>
+
+    <script>
+// Init storage and check admin login
+        initStorage();
+        const progress = Storage.get('progress');
+        if (!progress?.adminLogin) {
+            window.location.href = 'index.html';
+        }
+
+        // Define DEFAULT_PROGRESS if not exists
+        window.DEFAULT_PROGRESS = window.DEFAULT_PROGRESS || {
+            currentLevel: 'sd1',
+            currentStage: 'sd1-1',
+            completedStages: [],
+            scores: {},
+            xp: 0,
+            badges: [],
+            theme: 'light',
+            adminLogin: false
+        };
+
+
+        // Admin functions
+        const admin = {
+            curriculum: { levels: [] },
+
+            async loadCurriculum() {
+                const savedCurr = Storage.get('curriculum');
+                if (savedCurr) {
+                    this.curriculum = savedCurr;
+                    return;
+                }
+                try {
+                    this.curriculum = await fetch('curriculum.json').then(r => r.json());
+                    Storage.set('curriculum', this.curriculum);
+                } catch {
+                    this.curriculum = { levels: [] };
+                }
+            },
+
+            async saveMaterial() {
+                const levelId = document.getElementById('levelId').value;
+                const stageId = document.getElementById('stageId').value;
+                const title = document.getElementById('stageTitle').value;
+                const content = document.getElementById('stageContent').value;
+
+                if (!levelId || !stageId || !title) {
+                    alert('Isi semua field!');
+                    return;
+                }
+
+                // Find or create level
+                let levelIdx = admin.curriculum.levels.findIndex(l => l.id === levelId);
+                if (levelIdx === -1) {
+                    levelIdx = admin.curriculum.levels.length;
+                    admin.curriculum.levels.push({ id: levelId, name: levelId.toUpperCase(), stages: [] });
+                }
+
+                // Add/update stage
+                const stage = {
+                    id: stageId,
+                    title,
+                    theory: { content: content.replace(/\n/g, '\\n') },
+                    questions: []
+                };
+                const stageIdx = admin.curriculum.levels[levelIdx].stages.findIndex(s => s.id === stageId);
+                if (stageIdx > -1) {
+                    admin.curriculum.levels[levelIdx].stages[stageIdx] = stage;
+                } else {
+                    admin.curriculum.levels[levelIdx].stages.push(stage);
+                }
+
+                // Persist
+                Storage.set('curriculum', admin.curriculum);
+                alert(`✅ Materi "${title}" disimpan untuk ${levelId}!`);
+
+                // Reset form
+                document.getElementById('levelId').value = '';
+                document.getElementById('stageId').value = '';
+                document.getElementById('stageTitle').value = '';
+                document.getElementById('stageContent').value = '';
+            },
+
+            addQuestion() {
+                const qText = document.getElementById('questionText').value;
+                const optA = document.getElementById('optA').value;
+                const optB = document.getElementById('optB').value;
+                const optC = document.getElementById('optC').value;
+                const correct = parseInt(document.getElementById('correctIdx').value);
+
+                if (!qText || !optA || !optB || !optC) {
+                    alert('Isi semua field soal!');
+                    return;
+                }
+
+                const q = {
+                    q: qText,
+                    options: [optA, optB, optC],
+                    correct
+                };
+
+                // For demo, add to current level/stage questions (extend later)
+                const stageId = Storage.get('progress')?.currentStage || 'sd1-1';
+                let curr = Storage.get('curriculum') || { levels: [] };
+                const level = curr.levels.find(l => l.id === 'sd1'); // Demo to first level
+                if (level) {
+                    const stage = level.stages.find(s => s.id === stageId);
+                    if (stage) {
+                        stage.questions.push(q);
+                        Storage.set('curriculum', curr);
+                        alert(`✅ Soal "${qText.substring(0,30)}..." ditambahkan ke ${stageId}!`);
+                    }
+                }
+
+                // Reset form
+                document.querySelectorAll('#questionText, #optA, #optB, #optC').forEach(el => el.value = '');
+            },
+
+
+            resetProgress() {
+                if (confirm('Reset semua progress?')) {
+                    Storage.clear();
+                    alert('Progress direset!');
+                    window.location.reload();
+                }
+            },
+
+            exportData() {
+                const data = {
+                    progress: Storage.get('progress'),
+                    localStorageKeys: Object.keys(localStorage).filter(k => k.startsWith('el_learn_'))
+                };
+                const blob = new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'});
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'el-learn-backup.json';
+                a.click();
+            },
+
+            updateStats() {
+                const p = Storage.get('progress') || DEFAULT_PROGRESS;
+                document.getElementById('adminXP').textContent = p.xp || 0;
+                document.getElementById('adminStages').textContent = (p.completedStages || []).length;
+            }
+        };
+
+        // Events
+        document.getElementById('logoutBtn').onclick = () => {
+            Storage.update('progress', p => ({...p, adminLogin: false}));
+            window.location.href = 'index.html';
+        };
+
+
+        document.getElementById('darkToggle').onclick = () => {
+            const body = document.body;
+            body.dataset.theme = body.dataset.theme === 'dark' ? 'light' : 'dark';
+        };
+
+        // Init
+        window.addEventListener('DOMContentLoaded', () => {
+            admin.loadCurriculum();
+            admin.updateStats();
+            // Restore form states
+            restoreFormState('materi');
+            restoreFormState('soal');
+        });
+    </script>
+
+</body>
+</html>
